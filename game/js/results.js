@@ -42,8 +42,15 @@ export function showResults(root, { score, best, isRecord, platform, onReplay, s
   const title = el('h2', 'res-title', t('gameOver'));
   title.id = 'res-title';
   const scoreEl = el('div', 'res-score', String(score));
-  const bestEl = isRecord ? el('div', 'res-record', t('newRecord')) : el('div', 'res-best', `${t('best')} ${best}`);
+  let bestEl = isRecord ? el('div', 'res-record', t('newRecord')) : el('div', 'res-best', `${t('best')} ${best}`);
   card.append(title, scoreEl, bestEl);
+  // Once Usions answers, its record decides the line (a new device has no local best).
+  Promise.resolve(submission).then(result => {
+    if (!result || typeof result.isRecord !== 'boolean' || !bestEl.isConnected) return;
+    const next = result.isRecord ? el('div', 'res-record', t('newRecord')) : el('div', 'res-best', `${t('best')} ${result.best}`);
+    bestEl.replaceWith(next);
+    bestEl = next;
+  }, () => {});
 
   let tab = 'friends';
   let boards = null;

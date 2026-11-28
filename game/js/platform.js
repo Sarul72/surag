@@ -51,20 +51,34 @@ export function createPlatform(opts = {}) {
   const localSet = (key, value) => { try { local?.setItem(key, JSON.stringify(value)); } catch { /* full or blocked */ } };
   const localRemove = key => { try { local?.removeItem(key); } catch { /* blocked */ } };
 
+  const userId = () => (connected && config.userId ? String(config.userId) : null);
+  const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
+  const stamp = v => (isObj(v) && userId() ? { ...v, user: userId() } : v);
+  // A local value written by a different signed-in account never leaks into this one.
+  const localFor = key => {
+    const v = localGet(key);
+    if (isObj(v) && v.user && userId() && v.user !== userId()) return null;
+    return v;
+  };
+  const newer = (a, b) => (isObj(a) && isObj(b) && num(a.savedAt) !== null && num(b.savedAt) !== null
+    ? (b.savedAt > a.savedAt ? b : a) : a);
+
   async function load(key) {
+    const l = localFor(key);
     if (connected && usion.storage) {
       try {
-        const v = await usion.storage.get(key);
-        if (v !== null && v !== undefined) return v;
+        const r = await usion.storage.get(key);
+        if (r !== null && r !== undefined) return l === null ? r : newer(r, l);
       } catch { /* fall back to local cache */ }
     }
-    return localGet(key);
+    return l;
   }
 
   async function save(key, value) {
-    localSet(key, value);
+    const v = stamp(value);
+    localSet(key, v);
     if (connected && usion.storage) {
-      try { await usion.storage.set(key, value); } catch { /* local copy kept */ }
+      try { await usion.storage.set(key, v); } catch { /* local copy kept */ }
     }
   }
 
@@ -75,14 +89,28 @@ export function createPlatform(opts = {}) {
     }
   }
 
+  function localPending() {
+    const v = localFor(PENDING_KEY);
+    if (num(v) !== null) return v;
+    if (isObj(v) && num(v.score) !== null && (!v.user || v.user === userId())) return v.score;
+    return null;
+  }
+
   async function readPending() {
-    const a = num(localGet(PENDING_KEY));
+    const a = localPending();
     let b = null;
     if (connected && usion.storage) {
       try { b = num(await usion.storage.get(PENDING_KEY)); } catch { b = null; }
     }
     if (a === null && b === null) return null;
     return Math.max(a ?? -Infinity, b ?? -Infinity);
+  }
+
+  async function writePending(score) {
+    localSet(PENDING_KEY, userId() ? { score, user: userId() } : score);
+    if (connected && usion.storage) {
+      try { await usion.storage.set(PENDING_KEY, score); } catch { /* local copy kept */ }
+    }
   }
 
   function flushPending() {
@@ -95,7 +123,9 @@ export function createPlatform(opts = {}) {
         const r = await usion.leaderboard.submit(pending);
         if (!r || r.success !== true) return null;
         await remove(PENDING_KEY);
-        return { best: num(r.best) ?? pending, rank: num(r.rank) };
+        const previous = num(r.previous);
+        const isRecord = typeof r.updated === 'boolean' ? r.updated : (previous === null || pending > previous);
+        return { best: num(r.best) ?? pending, rank: num(r.rank), isRecord };
       } catch {
         return null;
       } finally {
@@ -142,7 +172,7 @@ export function createPlatform(opts = {}) {
       const best = Math.max(num(localGet(BEST_KEY)) ?? 0, score);
       localSet(BEST_KEY, best);
       const pending = await readPending();
-      if (pending === null || score > pending) await save(PENDING_KEY, score);
+      if (pending === null || score > pending) await writePending(score);
       if (!connected) return { best, rank: null };
       return flushPending();
     },
@@ -155,8 +185,12 @@ export function createPlatform(opts = {}) {
       ]);
       return { friends: Array.isArray(friends) ? friends : null, top: Array.isArray(top) ? top : null };
     },
-    openProfile(userId) {
-      try { usion?.user?.openProfile?.(userId); } catch { /* host refused */ }
+    openProfile(id) {
+      try { usion?.user?.openProfile?.(id); } catch { /* host refused */ }
+    },
+    async serverBest() {
+      if (!connected || !usion.leaderboard?.me) return null;
+      try { return num((await usion.leaderboard.me())?.score); } catch { return null; }
     },
     localBest: () => num(localGet(BEST_KEY)) ?? 0,
   };

@@ -103,3 +103,69 @@ test('boards are null when standalone and arrays when connected', async () => {
   await c.ready;
   assert.deepEqual(await c.boards(), { friends: [], top: [] });
 });
+
+// ---- final-review fixes ----
+
+function fakeUsionWith(over = {}) {
+  const u = fakeUsion(over);
+  if (over.userId) u.init = cb => setTimeout(() => cb({ userId: over.userId, language: 'mn' }), 0);
+  if (over.previous !== undefined) {
+    u.leaderboard.submit = async s => { u.submitted.push(s); return { success: true, best: Math.max(s, over.previous ?? 0), previous: over.previous, updated: over.previous == null || s > over.previous, rank: 2 }; };
+  }
+  if (over.serverBest !== undefined) u.leaderboard.me = async () => ({ score: over.serverBest, rank: 3, total: 10 });
+  return u;
+}
+
+test('I1: load returns the newer of local and remote by savedAt', async () => {
+  const u = fakeUsionWith();
+  const local = memLocal();
+  const p = createPlatform({ usion: u, local, timeoutMs: 50 });
+  await p.ready;
+  u.store.set('surag.save.v1', { v: 1, savedAt: 100, stale: true });
+  local.setItem('surag.save.v1', JSON.stringify({ v: 1, savedAt: 200, ended: true }));
+  assert.deepEqual(await p.load('surag.save.v1'), { v: 1, savedAt: 200, ended: true });
+  local.setItem('surag.save.v1', JSON.stringify({ v: 1, savedAt: 50 }));
+  assert.equal((await p.load('surag.save.v1')).stale, true);
+});
+
+test('I2: local save stamped by another user is ignored when connected', async () => {
+  const local = memLocal();
+  local.setItem('surag.save.v1', JSON.stringify({ v: 1, savedAt: 999, user: 'someone-else' }));
+  const p = createPlatform({ usion: fakeUsionWith({ userId: 'me' }), local, timeoutMs: 50 });
+  await p.ready;
+  assert.equal(await p.load('surag.save.v1'), null);
+  await p.save('surag.save.v1', { v: 1, savedAt: 5 });
+  assert.equal(JSON.parse(local.getItem('surag.save.v1')).user, 'me');
+});
+
+test('I2: pending score stamped by another user is not submitted', async () => {
+  const local = memLocal();
+  local.setItem('surag.pending', JSON.stringify({ score: 999, user: 'someone-else' }));
+  const u = fakeUsionWith({ userId: 'me' });
+  const p = createPlatform({ usion: u, local, timeoutMs: 50 });
+  await p.ready;
+  await p.flushPending();
+  assert.deepEqual(u.submitted, []);
+  await p.submitScore(40);
+  assert.deepEqual(u.submitted, [40]);
+});
+
+test('I3: submit result says whether it beat the server record', async () => {
+  const p1 = createPlatform({ usion: fakeUsionWith({ previous: 500 }), local: memLocal(), timeoutMs: 50 });
+  await p1.ready;
+  const r1 = await p1.submitScore(120);
+  assert.equal(r1.isRecord, false);
+  assert.equal(r1.best, 500);
+  const p2 = createPlatform({ usion: fakeUsionWith({ previous: null }), local: memLocal(), timeoutMs: 50 });
+  await p2.ready;
+  assert.equal((await p2.submitScore(120)).isRecord, true);
+});
+
+test('I3: serverBest reads leaderboard.me when connected, null standalone', async () => {
+  const p = createPlatform({ usion: fakeUsionWith({ serverBest: 777 }), local: memLocal(), timeoutMs: 50 });
+  await p.ready;
+  assert.equal(await p.serverBest(), 777);
+  const s = createPlatform({ usion: undefined, local: memLocal(), timeoutMs: 10 });
+  await s.ready;
+  assert.equal(await s.serverBest(), null);
+});

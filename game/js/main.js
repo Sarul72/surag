@@ -121,10 +121,12 @@ function applyInfo(info) {
 }
 
 function resize() {
+  input?.cancel();
   layout = computeLayout(window.innerWidth, window.innerHeight);
   renderer.resize(layout, Math.min(window.devicePixelRatio || 1, 3));
-  hud.style.left = layout.boardX + 'px';
-  hud.style.width = layout.boardSize + 'px';
+  const hudW = Math.min(layout.width - 32, Math.max(layout.boardSize, 320));
+  hud.style.left = Math.round((layout.width - hudW) / 2) + 'px';
+  hud.style.width = hudW + 'px';
   hud.style.right = 'auto';
 }
 
@@ -184,7 +186,7 @@ function onGameOver() {
   const previousBest = best;
   const isRecord = score > previousBest;
   best = Math.max(best, score);
-  platform.remove(SAVE_KEY);
+  saveGame({ v: 1, ended: true });
   const submission = platform.submitScore(score).then(result => {
     if (result && result.best > best) { best = result.best; updateHud(); }
     return result;
@@ -200,11 +202,16 @@ function startNewGame() {
   resultsView?.close();
   resultsView = null;
   state = freshGame();
-  platform.save(SAVE_KEY, serialize(state));
+  saveGame(serialize(state));
   updateHud();
 }
 
-attachInput(canvas, {
+// Every save is time-stamped so the newest of the local and Usions copies wins (an ended run stays ended).
+function saveGame(data) {
+  platform.save(SAVE_KEY, { ...data, savedAt: Date.now() });
+}
+
+const input = attachInput(canvas, {
   getLayout: () => layout,
   getState: () => state,
   onDragStart: () => audio.unlock(),
@@ -219,7 +226,7 @@ attachInput(canvas, {
     handleEvents(r.events, placedBoard, { row, col });
     updateHud();
     if (state.over) onGameOver();
-    else platform.save(SAVE_KEY, serialize(state));
+    else saveGame(serialize(state));
   },
 });
 
@@ -232,12 +239,12 @@ function frame(now) {
 
 async function restore() {
   const saved = deserialize(await platform.load(SAVE_KEY));
-  if (saved && !saved.over && state.moves === 0) {
+  if (saved && !saved.over && state.moves === 0 && !drag) {
     state = saved;
     updateHud();
   }
-  const storedBest = await platform.load('surag.best');
-  if (typeof storedBest === 'number' && storedBest > best) { best = storedBest; updateHud(); }
+  const serverBest = await platform.serverBest();
+  if (serverBest !== null) { best = serverBest; updateHud(); }
   showTutorial = !(await platform.load(TUTORIAL_KEY)) && state.moves === 0;
 }
 

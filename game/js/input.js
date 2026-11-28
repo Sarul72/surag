@@ -44,6 +44,9 @@ export function createDragTracker() {
     current() {
       return active ? { trayIndex: active.trayIndex, x: active.x, y: active.y } : null;
     },
+    reset() {
+      active = null;
+    },
   };
 }
 
@@ -86,7 +89,22 @@ export function attachInput(canvas, { getLayout, getState, onDragStart, onDrag, 
     if (spot) onDrop(d.trayIndex, spot.row, spot.col);
   };
   canvas.addEventListener('pointerup', finish);
-  canvas.addEventListener('pointercancel', e => { tracker.cancel(e.pointerId); onDrag(null); });
+  const abort = e => {
+    if (!tracker.current()) return;
+    tracker.cancel(e.pointerId);
+    if (!tracker.current()) onDrag(null);
+  };
+  canvas.addEventListener('pointercancel', abort);
+  canvas.addEventListener('lostpointercapture', abort);
   canvas.addEventListener('touchmove', e => e.preventDefault(), { passive: false });
   canvas.addEventListener('contextmenu', e => e.preventDefault());
+  return {
+    // Drop any drag in progress (e.g. the screen rotated, so its coordinates are stale).
+    cancel() {
+      const d = tracker.current();
+      if (!d) return;
+      tracker.reset();
+      onDrag(null);
+    },
+  };
 }

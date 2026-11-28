@@ -31,3 +31,43 @@ test('second pointer ignored while dragging', () => {
   assert.deepEqual(t.end(1), { trayIndex: 0, x: 20, y: 30 });
   assert.equal(t.current(), null);
 });
+
+// ---- final-review fixes (M3) ----
+import { attachInput } from '../game/js/input.js';
+import { newGame } from '../game/js/game.js';
+
+function fakeCanvas() {
+  const c = new EventTarget();
+  c.getBoundingClientRect = () => ({ left: 0, top: 0 });
+  c.setPointerCapture = () => {};
+  return c;
+}
+const fire = (c, type, x, y, pointerId) => {
+  const e = new Event(type, { cancelable: true });
+  Object.assign(e, { clientX: x, clientY: y, pointerId });
+  c.dispatchEvent(e);
+};
+
+test('lostpointercapture releases the drag so the next drag can start', () => {
+  const c = fakeCanvas();
+  const state = newGame(1);
+  let starts = 0;
+  attachInput(c, { getLayout: () => L, getState: () => state, onDragStart: () => starts++, onDrag() {}, onDrop() {} });
+  const ty = L.trayY + L.trayH / 2;
+  fire(c, 'pointerdown', L.slotXs[0], ty, 1);
+  fire(c, 'lostpointercapture', 0, 0, 1);
+  fire(c, 'pointerdown', L.slotXs[0], ty, 2);
+  assert.equal(starts, 2);
+});
+
+test('cancel() aborts an active drag without dropping', () => {
+  const c = fakeCanvas();
+  const state = newGame(1);
+  let drops = 0;
+  const api = attachInput(c, { getLayout: () => L, getState: () => state, onDrag() {}, onDrop: () => drops++ });
+  fire(c, 'pointerdown', L.slotXs[0], L.trayY + L.trayH / 2, 1);
+  fire(c, 'pointermove', L.boardX + L.boardSize / 2, L.boardY + L.boardSize / 2 + 1.5 * L.cell, 1);
+  api.cancel();
+  fire(c, 'pointerup', L.boardX + L.boardSize / 2, L.boardY + L.boardSize / 2 + 1.5 * L.cell, 1);
+  assert.equal(drops, 0);
+});

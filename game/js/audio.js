@@ -2,7 +2,7 @@
 
 const PENTA = [0, 2, 4, 7, 9, 12, 14, 16];
 
-export function createAudio() {
+export function createAudio(AudioContextClass) {
   let ctx = null;
 
   function tone(freq, start, dur, type = 'triangle', gain = 0.18) {
@@ -46,11 +46,12 @@ export function createAudio() {
   return {
     unlock() {
       if (!ctx) {
-        const AC = window.AudioContext || window.webkitAudioContext;
+        const AC = AudioContextClass || globalThis.AudioContext || globalThis.webkitAudioContext;
         if (!AC) return;
         ctx = new AC();
       }
-      if (ctx.state === 'suspended') ctx.resume();
+      // iOS reports 'interrupted' after a call or backgrounding; anything not running gets resumed.
+      if (ctx.state !== 'running') ctx.resume?.().catch?.(() => {});
     },
     play(name, arg) {
       if (!ctx || ctx.state !== 'running' || !SOUNDS[name]) return;
