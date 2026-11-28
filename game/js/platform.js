@@ -33,6 +33,7 @@ export function createPlatform(opts = {}) {
   let settled = false;
   let inflight = null;
   const upgradeCbs = [];
+  const roomCbs = [];
 
   const browserLang = () => (typeof navigator !== 'undefined' && navigator.language) || 'mn';
   const info = () => ({
@@ -149,6 +150,8 @@ export function createPlatform(opts = {}) {
     usionSource.then(u => {
       if (!u || typeof u.init !== 'function') { finish(); return; }
       usion = u;
+      // Registered before INIT: the host can promote this solo session into a room at any time.
+      try { u.game?.onRoomAssigned?.(d => { for (const cb of roomCbs) cb({ roomId: d?.roomId ?? null }); }); } catch { /* older SDK */ }
       try {
         const maybe = u.init(cfg => { onInit(cfg); finish(); });
         if (maybe && typeof maybe.catch === 'function') maybe.catch(() => {});
@@ -187,6 +190,69 @@ export function createPlatform(opts = {}) {
     },
     openProfile(id) {
       try { usion?.user?.openProfile?.(id); } catch { /* host refused */ }
+    },
+    userId,
+    me: () => ({ name: config.userName ?? null, avatar: config.userAvatar ?? null }),
+    launchedSolo() {
+      if (!connected) return true;
+      try {
+        const lp = usion.getLaunchParams?.() || {};
+        if (lp.mode === 'single') return true;
+        if (lp.mode === 'multiplayer') return false;
+        if (typeof usion.game?.isMultiplayer === 'function') return !usion.game.isMultiplayer();
+        const rid = String(lp.roomId || config.roomId || '');
+        return !rid || /^standalone[_-]/i.test(rid);
+      } catch { return true; }
+    },
+    roomId() {
+      if (!connected) return null;
+      try { return usion.getLaunchParams?.()?.roomId || config.roomId || null; } catch { return config.roomId || null; }
+    },
+    onRoom(cb) { roomCbs.push(cb); },
+    // Connects to a room and returns a small Net adapter. Events that arrive before anyone
+    // listens (e.g. the roster delivered during join) are queued, not lost.
+    async joinRoom(roomId) {
+      const game = connected && usion.game;
+      if (!game) return null;
+      const ls = { action: [], realtime: [], roster: [], left: [] };
+      const queued = { action: [], realtime: [], roster: [], left: [] };
+      const emit = (ev, payload) => {
+        if (ls[ev].length) for (const cb of ls[ev]) cb(payload);
+        else queued[ev].push(payload);
+      };
+      game.on('action', m => emit('action', { playerId: m.player_id, type: m.action_type, data: m.action_data }));
+      game.on('realtime', m => emit('realtime', { playerId: m.player_id, type: m.action_type, data: m.action_data }));
+      game.on('joined', d => emit('roster', { playerIds: d?.player_ids || [] }));
+      game.on('player_joined', d => emit('roster', { playerIds: d?.player_ids || [] }));
+      game.on('player_left', d => emit('left', { playerId: d?.player_id, playerIds: d?.player_ids }));
+      await game.connect();
+      await game.join(roomId);
+      return {
+        myId: userId(),
+        action: (type, data) => Promise.resolve(game.action(type, data)).catch(() => ({ success: false })),
+        realtime: (type, data) => { try { game.realtime(type, data); } catch { /* dropped frame */ } },
+        reportResult: r => { try { game.reportResult(r); } catch { /* older SDK */ } },
+        on(ev, cb) {
+          ls[ev].push(cb);
+          for (const p of queued[ev].splice(0)) cb(p);
+        },
+        invite: () => this.invite(),
+      };
+    },
+    leaveRoom() {
+      try { usion?.game?.leave?.(); } catch { /* already gone */ }
+    },
+    async invite() {
+      if (!connected || !usion.game?.invite) return { success: false };
+      try { return (await usion.game.invite({ maxPlayers: 8 })) || { success: false }; } catch { return { success: false }; }
+    },
+    saveRoomState(obj) {
+      if (!connected) return;
+      try { usion.game?.saveState?.(obj); } catch { /* device storage full */ }
+    },
+    loadRoomState() {
+      if (!connected) return null;
+      try { return usion.game?.loadState?.() ?? null; } catch { return null; }
     },
     // One-shot: the host back button calls cb once; claim again for each screen.
     claimBack(cb) {

@@ -188,3 +188,104 @@ test('claimBack forwards to the host only when connected', async () => {
   s.claimBack(() => backs++);
   assert.equal(backs, 1);
 });
+
+// ---- multiplayer plumbing (menu/race plan, Task 7) ----
+
+test('launchedSolo follows launch mode, not roomId', async () => {
+  const u = fakeUsion();
+  u.getLaunchParams = () => ({ mode: 'single', roomId: 'r1' });
+  const p = createPlatform({ usion: u, local: memLocal(), timeoutMs: 2000 });
+  await p.ready;
+  assert.equal(p.launchedSolo(), true);
+  u.getLaunchParams = () => ({ mode: 'multiplayer', roomId: 'r1' });
+  assert.equal(p.launchedSolo(), false);
+  u.getLaunchParams = () => ({});
+  u.game = { isMultiplayer: () => true };
+  assert.equal(p.launchedSolo(), false);
+});
+
+test('launchedSolo is true standalone', async () => {
+  const p = createPlatform({ usion: undefined, local: memLocal(), timeoutMs: 10 });
+  await p.ready;
+  assert.equal(p.launchedSolo(), true);
+});
+
+test('joinRoom registers handlers before connect and maps events to Net', async () => {
+  const order = [];
+  const handlers = {};
+  const u = fakeUsion();
+  u.game = {
+    on: (ev, cb) => { order.push('on:' + ev); handlers[ev] = cb; },
+    connect: async () => order.push('connect'),
+    join: async () => order.push('join'),
+    action: async () => ({ success: true }),
+    realtime() {},
+    reportResult() {},
+    invite: async () => ({ success: true }),
+  };
+  const p = createPlatform({ usion: u, local: memLocal(), timeoutMs: 2000 });
+  await p.ready;
+  const net = await p.joinRoom('r1');
+  assert.equal(net.myId, 'u1');
+  assert.ok(order.indexOf('connect') > order.indexOf('on:action'));
+  assert.ok(order.indexOf('join') > order.indexOf('connect'));
+  const got = [];
+  net.on('action', a => got.push(a));
+  handlers.action({ player_id: 'x', action_type: 'start', action_data: { round: 1 } });
+  assert.deepEqual(got, [{ playerId: 'x', type: 'start', data: { round: 1 } }]);
+  const rt = [];
+  net.on('realtime', a => rt.push(a));
+  handlers.realtime({ player_id: 'y', action_type: 'progress', action_data: { score: 3 } });
+  assert.deepEqual(rt, [{ playerId: 'y', type: 'progress', data: { score: 3 } }]);
+  const rs = [];
+  net.on('roster', r => rs.push(r));
+  handlers.player_joined({ player_id: 'y', player_ids: ['x', 'y'] });
+  handlers.joined({ player_ids: ['x', 'y', 'u1'] });
+  assert.deepEqual(rs, [{ playerIds: ['x', 'y'] }, { playerIds: ['x', 'y', 'u1'] }]);
+  const lf = [];
+  net.on('left', r => lf.push(r));
+  handlers.player_left({ player_id: 'x', player_ids: ['y', 'u1'] });
+  assert.deepEqual(lf, [{ playerId: 'x', playerIds: ['y', 'u1'] }]);
+});
+
+test('room state helpers are no-ops outside Usions', async () => {
+  const p = createPlatform({ usion: undefined, local: memLocal(), timeoutMs: 10 });
+  await p.ready;
+  p.saveRoomState({ a: 1 });
+  assert.equal(p.loadRoomState(), null);
+});
+
+test('invite outside Usions is a no-op', async () => {
+  const p = createPlatform({ usion: undefined, local: memLocal(), timeoutMs: 10 });
+  await p.ready;
+  assert.deepEqual(await p.invite(), { success: false });
+});
+
+test('onRoom fires when the host promotes a solo launch', async () => {
+  const u = fakeUsion();
+  let assign = null;
+  u.game = { onRoomAssigned: cb => { assign = cb; } };
+  const p = createPlatform({ usion: u, local: memLocal(), timeoutMs: 2000 });
+  const rooms = [];
+  p.onRoom(r => rooms.push(r));
+  await p.ready;
+  assign({ roomId: 'room-9' });
+  assert.deepEqual(rooms, [{ roomId: 'room-9' }]);
+});
+
+test('roster delivered during join is queued until the session listens', async () => {
+  const handlers = {};
+  const u = fakeUsion();
+  u.game = {
+    on: (ev, cb) => { handlers[ev] = cb; },
+    connect: async () => {},
+    join: async () => { handlers.joined({ player_ids: ['h', 'u1'] }); },
+    action: async () => ({ success: true }), realtime() {}, reportResult() {},
+  };
+  const p = createPlatform({ usion: u, local: memLocal(), timeoutMs: 2000 });
+  await p.ready;
+  const net = await p.joinRoom('r1');
+  const rs = [];
+  net.on('roster', r => rs.push(r));
+  assert.deepEqual(rs, [{ playerIds: ['h', 'u1'] }]);
+});
