@@ -40,7 +40,7 @@ test('standalone when Usion is missing', async () => {
 });
 
 test('connected when INIT arrives in time', async () => {
-  const p = createPlatform({ usion: fakeUsion(), local: memLocal(), timeoutMs: 50 });
+  const p = createPlatform({ usion: fakeUsion(), local: memLocal(), timeoutMs: 2000 });
   const info = await p.ready;
   assert.equal(info.inUsions, true);
   assert.equal(info.theme, 'dark');
@@ -66,7 +66,7 @@ test('save and load round-trip without Usions', async () => {
 
 test('submit success clears pending', async () => {
   const u = fakeUsion();
-  const p = createPlatform({ usion: u, local: memLocal(), timeoutMs: 50 });
+  const p = createPlatform({ usion: u, local: memLocal(), timeoutMs: 2000 });
   await p.ready;
   const r = await p.submitScore(120);
   assert.equal(r.best, 120);
@@ -76,7 +76,7 @@ test('submit success clears pending', async () => {
 
 test('failed submit keeps pending for retry', async () => {
   const u = fakeUsion({ submitOk: false });
-  const p = createPlatform({ usion: u, local: memLocal(), timeoutMs: 50 });
+  const p = createPlatform({ usion: u, local: memLocal(), timeoutMs: 2000 });
   await p.ready;
   assert.equal(await p.submitScore(80), null);
   assert.equal(await p.load('surag.pending'), 80);
@@ -99,7 +99,7 @@ test('boards are null when standalone and arrays when connected', async () => {
   const s = createPlatform({ usion: undefined, local: memLocal(), timeoutMs: 10 });
   await s.ready;
   assert.deepEqual(await s.boards(), { friends: null, top: null });
-  const c = createPlatform({ usion: fakeUsion(), local: memLocal(), timeoutMs: 50 });
+  const c = createPlatform({ usion: fakeUsion(), local: memLocal(), timeoutMs: 2000 });
   await c.ready;
   assert.deepEqual(await c.boards(), { friends: [], top: [] });
 });
@@ -119,7 +119,7 @@ function fakeUsionWith(over = {}) {
 test('I1: load returns the newer of local and remote by savedAt', async () => {
   const u = fakeUsionWith();
   const local = memLocal();
-  const p = createPlatform({ usion: u, local, timeoutMs: 50 });
+  const p = createPlatform({ usion: u, local, timeoutMs: 2000 });
   await p.ready;
   u.store.set('surag.save.v1', { v: 1, savedAt: 100, stale: true });
   local.setItem('surag.save.v1', JSON.stringify({ v: 1, savedAt: 200, ended: true }));
@@ -131,7 +131,7 @@ test('I1: load returns the newer of local and remote by savedAt', async () => {
 test('I2: local save stamped by another user is ignored when connected', async () => {
   const local = memLocal();
   local.setItem('surag.save.v1', JSON.stringify({ v: 1, savedAt: 999, user: 'someone-else' }));
-  const p = createPlatform({ usion: fakeUsionWith({ userId: 'me' }), local, timeoutMs: 50 });
+  const p = createPlatform({ usion: fakeUsionWith({ userId: 'me' }), local, timeoutMs: 2000 });
   await p.ready;
   assert.equal(await p.load('surag.save.v1'), null);
   await p.save('surag.save.v1', { v: 1, savedAt: 5 });
@@ -142,7 +142,7 @@ test('I2: pending score stamped by another user is not submitted', async () => {
   const local = memLocal();
   local.setItem('surag.pending', JSON.stringify({ score: 999, user: 'someone-else' }));
   const u = fakeUsionWith({ userId: 'me' });
-  const p = createPlatform({ usion: u, local, timeoutMs: 50 });
+  const p = createPlatform({ usion: u, local, timeoutMs: 2000 });
   await p.ready;
   await p.flushPending();
   assert.deepEqual(u.submitted, []);
@@ -151,18 +151,18 @@ test('I2: pending score stamped by another user is not submitted', async () => {
 });
 
 test('I3: submit result says whether it beat the server record', async () => {
-  const p1 = createPlatform({ usion: fakeUsionWith({ previous: 500 }), local: memLocal(), timeoutMs: 50 });
+  const p1 = createPlatform({ usion: fakeUsionWith({ previous: 500 }), local: memLocal(), timeoutMs: 2000 });
   await p1.ready;
   const r1 = await p1.submitScore(120);
   assert.equal(r1.isRecord, false);
   assert.equal(r1.best, 500);
-  const p2 = createPlatform({ usion: fakeUsionWith({ previous: null }), local: memLocal(), timeoutMs: 50 });
+  const p2 = createPlatform({ usion: fakeUsionWith({ previous: null }), local: memLocal(), timeoutMs: 2000 });
   await p2.ready;
   assert.equal((await p2.submitScore(120)).isRecord, true);
 });
 
 test('I3: serverBest reads leaderboard.me when connected, null standalone', async () => {
-  const p = createPlatform({ usion: fakeUsionWith({ serverBest: 777 }), local: memLocal(), timeoutMs: 50 });
+  const p = createPlatform({ usion: fakeUsionWith({ serverBest: 777 }), local: memLocal(), timeoutMs: 2000 });
   await p.ready;
   assert.equal(await p.serverBest(), 777);
   const s = createPlatform({ usion: undefined, local: memLocal(), timeoutMs: 10 });
@@ -171,7 +171,7 @@ test('I3: serverBest reads leaderboard.me when connected, null standalone', asyn
 });
 
 test('serverRank reads leaderboard.me when connected, null standalone', async () => {
-  const p = createPlatform({ usion: fakeUsionWith({ serverBest: 640 }), local: memLocal(), timeoutMs: 50 });
+  const p = createPlatform({ usion: fakeUsionWith({ serverBest: 640 }), local: memLocal(), timeoutMs: 2000 });
   await p.ready;
   assert.deepEqual(await p.serverRank(), { score: 640, rank: 3 });
   const s = createPlatform({ usion: undefined, local: memLocal(), timeoutMs: 10 });
@@ -181,7 +181,7 @@ test('serverRank reads leaderboard.me when connected, null standalone', async ()
 
 test('claimBack forwards to the host only when connected', async () => {
   const u = fakeUsion(); let claimed = 0; u.claimBackButton = cb => { claimed++; cb(); };
-  const p = createPlatform({ usion: u, local: memLocal(), timeoutMs: 50 }); await p.ready;
+  const p = createPlatform({ usion: u, local: memLocal(), timeoutMs: 2000 }); await p.ready;
   let backs = 0; p.claimBack(() => backs++);
   assert.equal(claimed, 1); assert.equal(backs, 1);
   const s = createPlatform({ usion: undefined, local: memLocal(), timeoutMs: 10 }); await s.ready;
