@@ -289,3 +289,29 @@ test('roster delivered during join is queued until the session listens', async (
   net.on('roster', r => rs.push(r));
   assert.deepEqual(rs, [{ playerIds: ['h', 'u1'] }]);
 });
+
+test('I6: closing a room unsubscribes its SDK listeners; gone peers count as left; requestSync passes through', async () => {
+  const handlers = {};
+  let unsubs = 0, syncs = 0;
+  const u = fakeUsion();
+  u.game = {
+    on: (ev, cb) => { handlers[ev] = cb; return () => { unsubs++; delete handlers[ev]; }; },
+    connect: async () => {}, join: async () => {},
+    action: async () => ({ success: true }), realtime() {}, reportResult() {},
+    requestSync: () => { syncs++; },
+  };
+  const p = createPlatform({ usion: u, local: memLocal(), timeoutMs: 2000 });
+  await p.ready;
+  const net = await p.joinRoom('r1');
+  const lf = [];
+  net.on('left', x => lf.push(x));
+  handlers.player_connection({ player_id: 'h', state: 'gone' });
+  handlers.player_connection({ player_id: 'g', state: 'reconnecting' });
+  assert.deepEqual(lf, [{ playerId: 'h', playerIds: undefined }]);
+  net.requestSync();
+  assert.equal(syncs, 1);
+  const before = Object.keys(handlers).length;
+  net.close();
+  assert.equal(unsubs, before);
+  assert.equal(Object.keys(handlers).length, 0);
+});

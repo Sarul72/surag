@@ -220,11 +220,16 @@ export function createPlatform(opts = {}) {
         if (ls[ev].length) for (const cb of ls[ev]) cb(payload);
         else queued[ev].push(payload);
       };
-      game.on('action', m => emit('action', { playerId: m.player_id, type: m.action_type, data: m.action_data }));
-      game.on('realtime', m => emit('realtime', { playerId: m.player_id, type: m.action_type, data: m.action_data }));
-      game.on('joined', d => emit('roster', { playerIds: d?.player_ids || [] }));
-      game.on('player_joined', d => emit('roster', { playerIds: d?.player_ids || [] }));
-      game.on('player_left', d => emit('left', { playerId: d?.player_id, playerIds: d?.player_ids }));
+      // Keep every unsubscribe so leaving this room stops its handlers reacting to the next room.
+      const offs = [];
+      const sub = (ev, cb) => { const off = game.on(ev, cb); if (typeof off === 'function') offs.push(off); };
+      sub('action', m => emit('action', { playerId: m.player_id, type: m.action_type, data: m.action_data }));
+      sub('realtime', m => emit('realtime', { playerId: m.player_id, type: m.action_type, data: m.action_data }));
+      sub('joined', d => emit('roster', { playerIds: d?.player_ids || [] }));
+      sub('player_joined', d => emit('roster', { playerIds: d?.player_ids || [] }));
+      sub('player_left', d => emit('left', { playerId: d?.player_id, playerIds: d?.player_ids }));
+      // 'reconnecting' is a grace window, not a departure; only 'gone' ends a player's race.
+      sub('player_connection', d => { if (d?.state === 'gone') emit('left', { playerId: d.player_id, playerIds: d.player_ids }); });
       await game.connect();
       await game.join(roomId);
       return {
@@ -237,6 +242,11 @@ export function createPlatform(opts = {}) {
           for (const p of queued[ev].splice(0)) cb(p);
         },
         invite: () => this.invite(),
+        requestSync: () => { try { game.requestSync?.(); } catch { /* not connected */ } },
+        close() {
+          for (const off of offs.splice(0)) { try { off(); } catch { /* already removed */ } }
+          for (const ev of Object.keys(ls)) { ls[ev] = []; queued[ev] = []; }
+        },
       };
     },
     leaveRoom() {

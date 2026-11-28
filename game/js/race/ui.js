@@ -70,9 +70,9 @@ export function createRaceUI(root, bar, { onReady, onStart, onInvite, onLeave, o
   }
 
   function results(view, myId) {
-    const { standings, hostGone } = view.results;
+    const { standings, hostGone, unconfirmed } = view.results;
     const c = card(t('raceOver'));
-    if (hostGone) c.append(el('div', 'rec-state', t('hostGone')));
+    if (hostGone || unconfirmed) c.append(el('div', 'rec-state', t(hostGone ? 'hostGone' : 'unconfirmed')));
     else c.append(el('div', 'res-record', standings.draw ? t('draw') : `${t('winner')}: ${nameOf(view, standings.winnerId)}`));
     const list = el('div', 'res-list');
     for (const r of standings.rows) {
@@ -83,7 +83,7 @@ export function createRaceUI(root, bar, { onReady, onStart, onInvite, onLeave, o
       list.append(row);
     }
     c.append(list);
-    if (!hostGone) c.append(button(t('rematch'), 'res-replay', onRematch));
+    if (!hostGone && !unconfirmed) c.append(button(t('rematch'), 'res-replay', onRematch));
     c.append(button(t('leave'), 'menu-back', onLeave));
   }
 

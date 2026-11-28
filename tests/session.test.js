@@ -182,3 +182,82 @@ test('a guest who re-readies before the host presses rematch stays ready', async
   assert.equal(h.view().lobby.info.g.ready, true);
   assert.equal(h.view().canStart, true);
 });
+
+// ---- final review fixes ----
+
+test('I1: a remounted host replaying the log does not report again', async () => {
+  const hub = makeHub();
+  const h2 = createRaceSession({ net: hub.join('h'), me: { name: 'H' }, now: () => 5000 });
+  hub.join('g');
+  for (const m of hub.members.values()) m.ls.roster.forEach(cb => cb({ playerIds: ['h', 'g'] }));
+  hub.redeliver('start', { seed: 7, players: ['h', 'g'], round: 1 }, 'h');
+  hub.redeliver('finished', { score: 10, round: 1 }, 'h');
+  hub.redeliver('finished', { score: 20, round: 1 }, 'g');
+  hub.redeliver('results', { standings: { order: ['g', 'h'], rows: [], scores: {}, draw: false, winnerId: 'g' }, round: 1 }, 'h');
+  h2.tick(); await flush();
+  assert.equal(hub.reports.length, 0);
+  assert.equal(h2.view().phase, 'results');
+});
+
+test('I2: a duplicate results for an old round does not pull a player out of the lobby', async () => {
+  const { hub, h, g, setT, getT } = await twoPlayers();
+  h.start(); await flush();
+  setT(getT() + COUNTDOWN_MS); h.tick(); g.tick();
+  h.finish(5); g.finish(6); await flush();
+  h.tick(); await flush();
+  const standings = g.view().results.standings;
+  g.rematch();
+  hub.redeliver('results', { standings, round: 1 }, 'h'); await flush();
+  assert.equal(g.view().phase, 'lobby');
+});
+
+test('I3: only the player who started the race reports it', async () => {
+  let t = 0; const now = () => t;
+  const hub = makeHub();
+  const n = createRaceSession({ net: hub.join('n'), me: { name: 'N' }, now });
+  for (const m of hub.members.values()) m.ls.roster.forEach(cb => cb({ playerIds: ['n'] }));
+  hub.redeliver('start', { seed: 3, players: ['h', 'g'], round: 1 }, 'h');
+  t = COUNTDOWN_MS + RACE_MS + STRAGGLER_MS + 60000; n.tick(); await flush();
+  assert.equal(hub.reports.length, 0);
+});
+
+test('I4: restore keeps the original clock and finished state after a remount', async () => {
+  let t = 101000; const now = () => t;
+  const hub = makeHub();
+  const restore = { round: 1, seed: 7, startAt: 4000, endsAt: 4000 + RACE_MS, finished: false };
+  const g = createRaceSession({ net: hub.join('g'), me: { name: 'G' }, now, restore });
+  hub.redeliver('start', { seed: 7, players: ['h', 'g'], round: 1 }, 'h');
+  g.tick();
+  assert.equal(g.view().phase, 'racing');
+  assert.equal(g.view().endsAt, 4000 + RACE_MS);
+  const g2 = createRaceSession({ net: hub.join('g2'), me: { name: 'G' }, now, restore: { ...restore, finished: true } });
+  hub.redeliver('start', { seed: 7, players: ['h', 'g2'], round: 1 }, 'h');
+  g2.tick();
+  assert.equal(g2.view().phase, 'waiting');
+});
+
+test('I5: a guest with no results long after the end gets unconfirmed local results', async () => {
+  const { hub, h, g, setT, getT } = await twoPlayers();
+  let syncs = 0;
+  hub.members.get('g').net.requestSync = () => { syncs++; };
+  h.start(); await flush();
+  hub.members.delete('h'); // host silently gone: no left event, no results
+  setT(getT() + COUNTDOWN_MS); g.tick();
+  g.finish(30); await flush();
+  setT(getT() + RACE_MS + STRAGGLER_MS + 10000); g.tick();
+  assert.equal(syncs, 1);
+  setT(getT() + 10000); g.tick();
+  assert.equal(g.view().phase, 'results');
+  assert.equal(g.view().results.unconfirmed, true);
+  assert.equal(hub.reports.length, 0);
+});
+
+test('own finished score counts even before its echo arrives (host back from background)', async () => {
+  const { hub, h, g, setT, getT } = await twoPlayers();
+  h.start(); await flush();
+  g.finish(40); await flush();
+  setT(getT() + COUNTDOWN_MS + RACE_MS + STRAGGLER_MS + 1);
+  h.finish(90); h.tick(); await flush();
+  assert.equal(hub.reports.length, 1);
+  assert.equal(hub.reports[0].r.winnerId, 'h');
+});

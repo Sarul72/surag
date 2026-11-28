@@ -36,6 +36,7 @@ const raceRoot = document.getElementById('race');
 const raceBar = document.getElementById('race-bar');
 // Room mode: the solo run is parked in `soloState` while `state` holds the race board.
 let room = null;
+let gameOverTimer = null;
 const platform = createPlatform(isDev && params.has('fakeUsion') ? { usion: devFakeUsion() } : {});
 let resultsView = null;
 
@@ -204,7 +205,8 @@ function onGameOver() {
     if (result && result.best > best) { best = result.best; updateHud(); }
     return result;
   });
-  setTimeout(() => {
+  gameOverTimer = setTimeout(() => {
+    gameOverTimer = null;
     resultsView = showResults(resultsRoot, {
       score, best: Math.max(best, previousBest), isRecord, platform, submission, onReplay: startNewGame,
     });
@@ -233,18 +235,23 @@ function showMenu() {
 
 function startRace() {
   if (isDev && params.has('fakeRoom')) { enterRoom('fake'); return; }
-  platform.invite(); // the host creates the room and calls onRoom -> enterRoom
+  // The host creates the room; depending on the host version we hear about it from onRoom
+  // (onRoomAssigned) or from invite()'s own roomId. enterRoom ignores the second call.
+  platform.invite().then(r => { if (r && r.roomId) enterRoom(r.roomId); });
 }
 
 async function enterRoom(roomId) {
   if (room) return;
   input.cancel();
   drag = null;
+  clearTimeout(gameOverTimer);
+  gameOverTimer = null;
   menuView?.close();
   resultsView?.close();
   resultsView = null;
   const soloState = state;
-  if (!soloState.over) saveGame(serialize(soloState));
+  // A fresh 0-move board (e.g. an invite opened on a new phone) must not overwrite the cloud save.
+  if (!soloState.over && soloState.moves > 0) saveGame(serialize(soloState));
   room = { soloState, pending: true };
   const raceMs = isDev && params.has('raceMs') ? Number(params.get('raceMs')) || RACE_MS : RACE_MS;
   let net;
@@ -265,9 +272,12 @@ async function enterRoom(roomId) {
     onLeave: () => leaveRoom(),
     onRematch: () => session.rematch(),
   });
-  const session = createRaceSession({ net, me, raceMs, onChange: () => onRoomChange() });
+  // After a WebView reload, rejoin the race we were in with its original clock.
+  const saved = roomId === 'fake' ? null : platform.loadRoomState();
+  const restoreFrom = saved && typeof saved.startAt === 'number' ? saved : null;
+  const session = createRaceSession({ net, me, raceMs, restore: restoreFrom, onChange: () => onRoomChange() });
   session.onTimeUp(() => finishRace());
-  room = { soloState, session, ui, net, myId: net.myId, round: 0, finished: false, timer: setInterval(() => session.tick(), 250) };
+  room = { soloState, session, ui, net, myId: net.myId, round: 0, finished: false, submitted: false, timer: setInterval(() => session.tick(), 250) };
   hud.classList.add('racing');
   fake?.begin();
   onRoomChange();
@@ -280,38 +290,51 @@ function onRoomChange() {
     // A new race: everyone starts from the same seeded board; resume ours if the WebView reloaded.
     room.round = v.round;
     room.finished = false;
+    room.submitted = false;
     const saved = platform.loadRoomState();
-    const resumed = saved && saved.round === v.round && saved.seed === v.seed ? deserialize(saved.game) : null;
+    const same = saved && saved.round === v.round && saved.seed === v.seed;
+    const resumed = same ? deserialize(saved.game) : null;
     state = resumed || newRaceGame(v.seed);
-    if (saved && saved.round === v.round && saved.finished) room.finished = true;
+    if (same && saved.finished) { room.finished = true; room.submitted = true; }
     updateHud();
   }
+  // Every racer's score goes to the records, even when results arrive before our own finish.
+  if (v.phase === 'results' && !room.submitted && state.race) {
+    room.submitted = true;
+    platform.submitScore(state.score);
+  }
   room.ui.render(v, { myId: room.myId });
+}
+
+function saveRoomProgress(finished) {
+  const v = room.session.view();
+  platform.saveRoomState({ round: v.round, seed: v.seed, startAt: v.startAt, endsAt: v.endsAt, game: serialize(state), finished, score: state.score });
 }
 
 function finishRace() {
   if (!room || room.finished) return;
   room.finished = true;
   room.session.finish(state.score);
-  platform.saveRoomState({ round: room.round, seed: room.session.view().seed, game: serialize(state), finished: true });
-  platform.submitScore(state.score);
+  saveRoomProgress(true);
+  if (!room.submitted) { room.submitted = true; platform.submitScore(state.score); }
 }
 
 function leaveRoom() {
   if (!room) return;
   clearInterval(room.timer);
   room.ui?.destroy();
+  room.net?.close?.();
   if (room.net && room.myId !== 'me') platform.leaveRoom();
-  state = room.soloState;
+  const solo = room.soloState;
   room = null;
   hud.classList.remove('racing');
-  updateHud();
+  if (solo.over) startNewGame();
+  else { state = solo; updateHud(); restore(); }
 }
 
 function onRaceMove() {
-  const v = room.session.view();
   room.session.progress(state.score, !state.over);
-  platform.saveRoomState({ round: v.round, seed: v.seed, game: serialize(state), finished: false });
+  saveRoomProgress(false);
   if (state.over) finishRace();
 }
 
@@ -337,7 +360,7 @@ const input = attachInput(canvas, {
   onDrag: d => { drag = d; },
   onDrop: (i, row, col) => {
     if (menuView) return;
-    if (room && room.session?.view().phase !== 'racing') return;
+    if (room && (room.finished || room.session?.view().phase !== 'racing')) return;
     const piece = state.tray[i];
     const r = applyMove(state, i, row, col);
     if (!r) return;
