@@ -10,6 +10,7 @@ import { createEffects, drawTutorialHand } from './effects.js';
 import { createAudio } from './audio.js';
 import { setLang, t } from './i18n.js';
 import { createPlatform } from './platform.js';
+import { showResults } from './results.js';
 
 const SAVE_KEY = 'surag.save.v1';
 const TUTORIAL_KEY = 'surag.tutorial';
@@ -23,7 +24,32 @@ const seasonEl = document.getElementById('season');
 const isDev = location.hostname === 'localhost';
 const params = new URLSearchParams(location.search);
 
-const platform = createPlatform();
+const resultsRoot = document.getElementById('results');
+const platform = createPlatform(isDev && params.has('fakeUsion') ? { usion: devFakeUsion() } : {});
+let resultsView = null;
+
+// localhost only: a stand-in host so the records screen can be checked without Usions.
+function devFakeUsion() {
+  const store = new Map();
+  let bestScore = 0;
+  const mode = params.get('fakeUsion');
+  const people = [
+    { user_id: 'a', name: 'Болд', score: 2400 }, { user_id: 'b', name: 'Сарнай', score: 1650 },
+    { user_id: 'c', name: 'Тэмүүлэн', score: 900 },
+  ];
+  const board = () => [...people, { user_id: 'me', name: 'Би', score: bestScore, is_me: true }]
+    .sort((x, y) => y.score - x.score).map((e, i) => ({ ...e, rank: i + 1 }));
+  return {
+    init(cb) { setTimeout(() => cb({ userId: 'me', language: params.get('lang') || 'mn', theme: null }), 50); },
+    storage: { get: async k => store.get(k) ?? null, set: async (k, v) => { store.set(k, v); }, remove: async k => { store.delete(k); } },
+    leaderboard: {
+      submit: async s => { bestScore = Math.max(bestScore, s); return { success: true, best: bestScore, rank: 1 }; },
+      friends: async () => { if (mode === 'error') throw new Error('offline'); return mode === 'empty' ? board().filter(e => e.is_me) : board(); },
+      top: async () => { if (mode === 'error') throw new Error('offline'); return board(); },
+    },
+    user: { openProfile: id => console.info('openProfile', id) },
+  };
+}
 const effects = createEffects();
 const audio = createAudio();
 
@@ -153,19 +179,28 @@ function handleEvents(events, placedBoard, spot) {
   if (!cleared) audio.play('place');
 }
 
-async function onGameOver() {
+function onGameOver() {
   const score = state.score;
-  const isRecord = score > best;
+  const previousBest = best;
+  const isRecord = score > previousBest;
   best = Math.max(best, score);
   platform.remove(SAVE_KEY);
-  const result = await platform.submitScore(score);
-  if (result && result.best > best) best = result.best;
-  updateHud();
-  return { score, isRecord, result };
+  const submission = platform.submitScore(score).then(result => {
+    if (result && result.best > best) { best = result.best; updateHud(); }
+    return result;
+  });
+  setTimeout(() => {
+    resultsView = showResults(resultsRoot, {
+      score, best: Math.max(best, previousBest), isRecord, platform, submission, onReplay: startNewGame,
+    });
+  }, 700);
 }
 
 function startNewGame() {
+  resultsView?.close();
+  resultsView = null;
   state = freshGame();
+  platform.save(SAVE_KEY, serialize(state));
   updateHud();
 }
 
@@ -229,4 +264,3 @@ platform.onUpgrade(async info => {
   await restore();
 });
 
-export { startNewGame, onGameOver, platform };
