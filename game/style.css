@@ -58,5 +58,5 @@ html, body {
 .season {
   font-size: 14px; font-weight: 700;
   padding: 6px 12px; border-radius: 999px;
-  background: var(--panel); border: 1px solid var(--line);
+  background: var(--panel); border: 1px solid var(--line); color: #1b1512;
 }

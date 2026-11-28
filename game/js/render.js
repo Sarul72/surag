@@ -60,11 +60,14 @@ export function createRenderer(canvas, hooks = {}) {
       const { state, drag, ghost, preview } = view;
       ctx.clearRect(0, 0, L.width, L.height);
       hooks.background?.(ctx, L);
+      const [ox, oy] = hooks.offset ? hooks.offset() : [0, 0];
+      ctx.save();
+      ctx.translate(ox, oy);
 
       // board
-      const pad = Math.round(L.cell * 0.18);
+      const pad = L.frame;
       ctx.fillStyle = hooks.boardColor ? hooks.boardColor() : BOARD_BG;
-      roundRect(ctx, L.boardX - pad, L.boardY - pad, L.boardSize + pad * 2, L.boardSize + pad * 2, pad * 1.6);
+      roundRect(ctx, L.boardX - pad, L.boardY - pad, L.boardSize + pad * 2, L.boardSize + pad * 2, pad);
       ctx.fill();
       hooks.boardFrame?.(ctx, L, pad);
 
@@ -120,6 +123,7 @@ export function createRenderer(canvas, hooks = {}) {
           drawPiece(piece, x, y, L.cell, 0.95);
         }
       }
+      ctx.restore();
       hooks.overlay?.(ctx, L);
     },
   };
