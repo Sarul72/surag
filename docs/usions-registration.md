@@ -26,4 +26,21 @@ usions.com → **Service Creator** → **Already have a game? Make it Usions fri
 4. Тоглолтын дундуур аппаа хаагаад дахин нээхэд тоглолт үргэлжилж байна уу.
 5. Утасны light ба dark горимд хоёуланд нь зөв харагдаж байна уу.
 
-Service ID: _(бүртгэсний дараа энд бичнэ)_
+## Бүртгэл (2026-11-28)
+
+- **Service ID:** `service-087912d2` — нийтэд нээлттэй, leaderboard `desc / best / score`.
+- Тоглоом **Usions hosting** дээр байрлана (token-оор upload хийсэн). GitHub Pages нь эх код болон нөөц холбоос.
+- Genre нь `strategy` (Usions-д зөвхөн `strategy` эсвэл `action` гэсэн хоёр утга байдаг).
+
+### Шинэчлэх (код өөрчлөгдөх бүрт)
+
+Skill хавтаснаас (token файлыг хэвлэхгүй) дараахыг ажиллуулна:
+
+```sh
+python -I -X utf8 scripts/registry.py upload <repo>/game --output deployment.json
+python -I -X utf8 scripts/registry.py check-hosting deployment.json
+python -I -X utf8 scripts/registry.py update service-087912d2 registration.json --deployment deployment.json --icon icon.png
+python -I -X utf8 scripts/registry.py verify service-087912d2
+```
+
+`-X utf8` заавал хэрэгтэй. Үгүй бол Windows дээр кирилл үсэгтэй JSON уншиж чадахгүй.
