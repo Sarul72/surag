@@ -1,5 +1,5 @@
-// Wires game state, layout, input, rendering, effects and sound together.
-import { newGame, applyMove } from './game.js';
+// Wires game state, layout, input, rendering, effects, sound and the Usions platform together.
+import { newGame, applyMove, serialize, deserialize } from './game.js';
 import { canPlace, place, findFullLines } from './board.js';
 import { seasonAt } from './seasons.js';
 import { computeLayout } from './layout.js';
@@ -8,8 +8,10 @@ import { createRenderer } from './render.js';
 import { SEASON_THEMES, drawAnimal, drawIce, drawOrnament, drawBackground } from './art.js';
 import { createEffects, drawTutorialHand } from './effects.js';
 import { createAudio } from './audio.js';
+import { setLang, t } from './i18n.js';
+import { createPlatform } from './platform.js';
 
-const SEASON_NAMES = ['Хавар', 'Зун', 'Намар', 'Өвөл'];
+const SAVE_KEY = 'surag.save.v1';
 const TUTORIAL_KEY = 'surag.tutorial';
 
 const canvas = document.getElementById('game');
@@ -21,26 +23,27 @@ const seasonEl = document.getElementById('season');
 const isDev = location.hostname === 'localhost';
 const params = new URLSearchParams(location.search);
 
-let state = newGame((Date.now() ^ (Math.random() * 1e9)) >>> 0);
-if (isDev && params.has('score')) {
-  const score = Number(params.get('score')) || 0;
-  state = { ...state, score, ...seasonAt(score) };
-}
-let layout = null;
-let drag = null;
-let best = 0;
-let showTutorial = !readLocal(TUTORIAL_KEY);
-let dark = false;
-
+const platform = createPlatform();
 const effects = createEffects();
 const audio = createAudio();
+
+let state = freshGame();
+let layout = null;
+let drag = null;
+let best = platform.localBest();
+let showTutorial = false;
+let dark = false;
+let hostTheme = null;
+
 const theme = () => SEASON_THEMES[state.season] || SEASON_THEMES[0];
 
-function readLocal(key) {
-  try { return localStorage.getItem(key); } catch { return null; }
-}
-function writeLocal(key, value) {
-  try { localStorage.setItem(key, value); } catch { /* private mode */ }
+function freshGame() {
+  let s = newGame((Date.now() ^ (Math.random() * 1e9)) >>> 0);
+  if (isDev && params.has('score')) {
+    const score = Number(params.get('score')) || 0;
+    s = { ...s, score, ...seasonAt(score) };
+  }
+  return s;
 }
 
 const renderer = createRenderer(canvas, {
@@ -66,13 +69,29 @@ const renderer = createRenderer(canvas, {
   effects: (ctx, L) => effects.draw(ctx, L),
   overlay: (ctx, L) => {
     effects.drawBanner(ctx, L);
-    if (showTutorial && !drag) drawTutorialHand(ctx, L, performance.now());
+    if (showTutorial && !drag && !state.over) drawTutorialHand(ctx, L, performance.now());
   },
 });
 
 function applyTheme() {
-  dark = typeof matchMedia !== 'undefined' && matchMedia('(prefers-color-scheme: dark)').matches;
+  const prefersDark = typeof matchMedia !== 'undefined' && matchMedia('(prefers-color-scheme: dark)').matches;
+  dark = hostTheme ? hostTheme === 'dark' : prefersDark;
   document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+}
+
+function applyLanguage(lang) {
+  setLang(isDev && params.has('lang') ? params.get('lang') : lang);
+  document.documentElement.lang = t('score') === 'Score' ? 'en' : 'mn';
+  document.getElementById('score-label').textContent = t('score');
+  document.getElementById('best-label').textContent = t('best');
+  updateHud();
+}
+
+function applyInfo(info) {
+  hostTheme = info.theme === 'dark' || info.theme === 'light' ? info.theme : null;
+  applyTheme();
+  // Outside Usions the audience is Mongolian whatever the browser says; inside, follow the host.
+  applyLanguage(info.inUsions ? info.lang : 'mn');
 }
 
 function resize() {
@@ -94,9 +113,8 @@ function ghostFor(d) {
 
 function updateHud() {
   scoreEl.textContent = state.score;
-  best = Math.max(best, state.score);
-  bestEl.textContent = best;
-  seasonEl.textContent = `${SEASON_NAMES[state.season]} · ${state.year + 1}-р жил`;
+  bestEl.textContent = Math.max(best, state.score);
+  seasonEl.textContent = `${t('season' + state.season)} · ${t('year', { n: state.year + 1 })}`;
   seasonEl.style.background = theme().accent;
 }
 
@@ -104,7 +122,7 @@ function handleEvents(events, placedBoard, spot) {
   const L = layout;
   const cx = L.boardX + (spot.col + 0.5) * L.cell;
   const cy = L.boardY + (spot.row + 0.5) * L.cell;
-  let sound = 'place';
+  let cleared = false;
   for (const e of events) {
     if (e.type === 'clear') {
       const cells = new Set();
@@ -116,23 +134,39 @@ function handleEvents(events, placedBoard, spot) {
         return cell ? pal[cell.color % 6] : '#fff';
       });
       effects.pop(`+${e.points}${e.combo > 1 ? `  x${e.combo}` : ''}`, cx, cy, '#fffaf0');
-      sound = 'clear';
+      cleared = true;
       audio.play('clear', e.rows.length + e.cols.length);
     } else if (e.type === 'herd') {
-      effects.pop(`Сүрэг! +${e.points}`, L.boardX + L.boardSize / 2, L.boardY + L.boardSize * 0.35, '#ffd54f', true);
+      effects.pop(`${t('herd')} +${e.points}`, L.boardX + L.boardSize / 2, L.boardY + L.boardSize * 0.35, '#ffd54f', true);
       effects.kick(0.8);
       audio.play('herd');
     } else if (e.type === 'perfect') {
-      effects.pop(`Тал нутаг цэлмэв! +${e.points}`, L.boardX + L.boardSize / 2, L.boardY + L.boardSize * 0.55, '#a5d6a7', true);
+      effects.pop(`${t('perfect')} +${e.points}`, L.boardX + L.boardSize / 2, L.boardY + L.boardSize * 0.55, '#a5d6a7', true);
       audio.play('perfect');
     } else if (e.type === 'season') {
-      effects.banner(`${SEASON_NAMES[e.season]} ирлээ`, SEASON_THEMES[e.season].accent);
+      effects.banner(t('seasonArrive', { season: t('season' + e.season) }), SEASON_THEMES[e.season].accent);
       audio.play('season');
     } else if (e.type === 'gameover') {
       audio.play('over');
     }
   }
-  if (sound === 'place') audio.play('place');
+  if (!cleared) audio.play('place');
+}
+
+async function onGameOver() {
+  const score = state.score;
+  const isRecord = score > best;
+  best = Math.max(best, score);
+  platform.remove(SAVE_KEY);
+  const result = await platform.submitScore(score);
+  if (result && result.best > best) best = result.best;
+  updateHud();
+  return { score, isRecord, result };
+}
+
+function startNewGame() {
+  state = freshGame();
+  updateHud();
 }
 
 attachInput(canvas, {
@@ -146,9 +180,11 @@ attachInput(canvas, {
     if (!r) return;
     const placedBoard = place(state.board, piece, row, col);
     state = r.state;
-    if (showTutorial) { showTutorial = false; writeLocal(TUTORIAL_KEY, '1'); }
+    if (showTutorial) { showTutorial = false; platform.save(TUTORIAL_KEY, 1); }
     handleEvents(r.events, placedBoard, { row, col });
     updateHud();
+    if (state.over) onGameOver();
+    else platform.save(SAVE_KEY, serialize(state));
   },
 });
 
@@ -159,14 +195,38 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 
+async function restore() {
+  const saved = deserialize(await platform.load(SAVE_KEY));
+  if (saved && !saved.over && state.moves === 0) {
+    state = saved;
+    updateHud();
+  }
+  const storedBest = await platform.load('surag.best');
+  if (typeof storedBest === 'number' && storedBest > best) { best = storedBest; updateHud(); }
+  showTutorial = !(await platform.load(TUTORIAL_KEY)) && state.moves === 0;
+}
+
 if (isDev) {
-  window.__surag = { getState: () => state, getLayout: () => layout };
+  window.__surag = { getState: () => state, getLayout: () => layout, platform };
 }
 
 window.addEventListener('resize', resize);
 window.addEventListener('orientationchange', resize);
 if (typeof matchMedia !== 'undefined') matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', applyTheme);
+
 applyTheme();
+applyLanguage('mn');
 resize();
-updateHud();
+restore();
 requestAnimationFrame(frame);
+
+platform.ready.then(async info => {
+  applyInfo(info);
+  if (info.inUsions) await restore();
+});
+platform.onUpgrade(async info => {
+  applyInfo(info);
+  await restore();
+});
+
+export { startNewGame, onGameOver, platform };
