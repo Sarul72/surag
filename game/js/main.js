@@ -11,6 +11,7 @@ import { createAudio } from './audio.js';
 import { setLang, t } from './i18n.js';
 import { createPlatform } from './platform.js';
 import { showResults } from './results.js';
+import { resolveTheme, THEME_KEY, THEME_PREFS } from './theme.js';
 
 const SAVE_KEY = 'surag.save.v1';
 const TUTORIAL_KEY = 'surag.tutorial';
@@ -60,6 +61,7 @@ let best = platform.localBest();
 let showTutorial = false;
 let dark = false;
 let hostTheme = null;
+let themePref = 'auto';
 
 const theme = () => SEASON_THEMES[state.season] || SEASON_THEMES[0];
 
@@ -101,7 +103,7 @@ const renderer = createRenderer(canvas, {
 
 function applyTheme() {
   const prefersDark = typeof matchMedia !== 'undefined' && matchMedia('(prefers-color-scheme: dark)').matches;
-  dark = hostTheme ? hostTheme === 'dark' : prefersDark;
+  dark = resolveTheme(themePref, hostTheme, prefersDark) === 'dark';
   document.documentElement.dataset.theme = dark ? 'dark' : 'light';
 }
 
@@ -237,7 +239,13 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 
+async function loadThemePref() {
+  const pref = await platform.load(THEME_KEY);
+  if (THEME_PREFS.includes(pref) && pref !== themePref) { themePref = pref; applyTheme(); }
+}
+
 async function restore() {
+  await loadThemePref();
   const saved = deserialize(await platform.load(SAVE_KEY));
   if (saved && !saved.over && state.moves === 0 && !drag) {
     state = saved;

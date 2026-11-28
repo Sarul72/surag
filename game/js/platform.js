@@ -188,6 +188,14 @@ export function createPlatform(opts = {}) {
     openProfile(id) {
       try { usion?.user?.openProfile?.(id); } catch { /* host refused */ }
     },
+    async serverRank() {
+      if (!connected || !usion.leaderboard?.me) return null;
+      try {
+        const me = await usion.leaderboard.me();
+        const score = num(me?.score);
+        return score === null ? null : { score, rank: num(me.rank) };
+      } catch { return null; }
+    },
     async serverBest() {
       if (!connected || !usion.leaderboard?.me) return null;
       try { return num((await usion.leaderboard.me())?.score); } catch { return null; }

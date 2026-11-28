@@ -21,6 +21,8 @@ export const STRINGS = {
     emptyFriends: 'Найзууд чинь хараахан тоглоогүй байна',
     loadError: 'Ачаалж чадсангүй',
     retry: 'Дахин оролдох',
+    myBest: 'Миний шилдэг',
+    rankN: '{n}-р байр',
   },
   en: {
     score: 'Score',
@@ -42,6 +44,8 @@ export const STRINGS = {
     emptyFriends: 'None of your friends have played yet',
     loadError: "Couldn't load",
     retry: 'Retry',
+    myBest: 'My best',
+    rankN: '#{n}',
   },
 };
 

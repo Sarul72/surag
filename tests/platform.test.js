@@ -169,3 +169,12 @@ test('I3: serverBest reads leaderboard.me when connected, null standalone', asyn
   await s.ready;
   assert.equal(await s.serverBest(), null);
 });
+
+test('serverRank reads leaderboard.me when connected, null standalone', async () => {
+  const p = createPlatform({ usion: fakeUsionWith({ serverBest: 640 }), local: memLocal(), timeoutMs: 50 });
+  await p.ready;
+  assert.deepEqual(await p.serverRank(), { score: 640, rank: 3 });
+  const s = createPlatform({ usion: undefined, local: memLocal(), timeoutMs: 10 });
+  await s.ready;
+  assert.equal(await s.serverRank(), null);
+});
