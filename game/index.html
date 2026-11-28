@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="mn">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <title>Сүрэг</title>
+  <link rel="stylesheet" href="style.css">
+  <script>
+    if (!window.Usion) {
+      var s = document.createElement('script');
+      s.src = 'https://usions.com/usion-sdk.js';
+      document.head.appendChild(s);
+    }
+  </script>
+</head>
+<body>
+  <div id="hud" aria-live="polite">
+    <div class="stat"><span class="label" id="score-label">Оноо</span><span class="value" id="score">0</span></div>
+    <div class="season" id="season"></div>
+    <div class="stat right"><span class="label" id="best-label">Шилдэг</span><span class="value" id="best">0</span></div>
+  </div>
+  <canvas id="game" draggable="false" aria-label="Сүрэг"></canvas>
+  <div id="results" hidden></div>
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
