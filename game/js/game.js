@@ -4,6 +4,7 @@ import { SIZE, createBoard, canPlace, place, findFullLines, clearLines, fitsAnyw
 import { placementPoints, linePoints, comboMultiplier, herdBonus, PERFECT_CLEAR_BONUS, DRY_STREAK_RESET } from './scoring.js';
 import { seasonAt } from './seasons.js';
 import { makeTray } from './generator.js';
+import { raceTray, raceSeason } from './race/sequence.js';
 
 const VERSION = 1;
 
@@ -12,6 +13,11 @@ export function newGame(seed) {
   const board = createBoard();
   const tray = makeTray(rng, { year: 0, season: 0 }, board);
   return { v: VERSION, board, tray, score: 0, combo: 0, dry: 0, year: 0, season: 0, over: false, rng: rng.getState(), moves: 0 };
+}
+
+// A race game: every racer gets tray n from (seed, n); seasons follow the tray index.
+export function newRaceGame(seed) {
+  return { v: VERSION, board: createBoard(), tray: raceTray(seed, 0), score: 0, combo: 0, dry: 0, year: 0, season: 0, over: false, rng: 0, moves: 0, race: { seed, n: 0 } };
 }
 
 export function applyMove(state, trayIndex, row, col) {
@@ -51,26 +57,36 @@ export function applyMove(state, trayIndex, row, col) {
     if (dry >= DRY_STREAK_RESET) combo = 0;
   }
 
-  const { year, season } = seasonAt(score);
-  if (year !== state.year || season !== state.season) events.push({ type: 'season', year, season });
-
   let tray = state.tray.slice();
   tray[trayIndex] = null;
   let rngState = state.rng;
-  if (tray.every(p => p === null)) {
-    const rng = restoreRng(rngState);
-    tray = makeTray(rng, { year, season }, board);
-    rngState = rng.getState();
-    events.push({ type: 'tray' });
+  let race = state.race ? { ...state.race } : null;
+  let year, season;
+  const refill = tray.every(p => p === null);
+  if (race) {
+    if (refill) {
+      race.n += 1;
+      tray = raceTray(race.seed, race.n);
+    }
+    year = 0;
+    season = raceSeason(race.n);
+  } else {
+    ({ year, season } = seasonAt(score));
+    if (refill) {
+      const rng = restoreRng(rngState);
+      tray = makeTray(rng, { year, season }, board);
+      rngState = rng.getState();
+    }
   }
+  if (year !== state.year || season !== state.season) events.push({ type: 'season', year, season });
+  if (refill) events.push({ type: 'tray' });
 
   const over = !tray.some(p => p && fitsAnywhere(board, p.cells));
   if (over) events.push({ type: 'gameover', score });
 
-  return {
-    state: { v: VERSION, board, tray, score, combo, dry, year, season, over, rng: rngState, moves: state.moves + 1 },
-    events,
-  };
+  const next = { v: VERSION, board, tray, score, combo, dry, year, season, over, rng: rngState, moves: state.moves + 1 };
+  if (race) next.race = race;
+  return { state: next, events };
 }
 
 export function serialize(state) {
@@ -90,8 +106,11 @@ export function deserialize(obj) {
   if (!Array.isArray(obj.tray) || obj.tray.length !== 3 || !obj.tray.every(isPiece)) return null;
   for (const k of ['score', 'combo', 'dry', 'year', 'season', 'rng', 'moves']) if (!isNum(obj[k])) return null;
   if (typeof obj.over !== 'boolean') return null;
-  return serialize({
+  if (obj.race !== undefined && !(obj.race && isNum(obj.race.seed) && isNum(obj.race.n))) return null;
+  const out = {
     v: VERSION, board: obj.board, tray: obj.tray, score: obj.score, combo: obj.combo, dry: obj.dry,
     year: obj.year, season: obj.season, over: obj.over, rng: obj.rng, moves: obj.moves,
-  });
+  };
+  if (obj.race) out.race = { seed: obj.race.seed, n: obj.race.n };
+  return serialize(out);
 }

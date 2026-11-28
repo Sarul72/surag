@@ -111,3 +111,31 @@ test('deserialize rejects garbage and wrong version', () => {
     assert.equal(deserialize(bad), null);
   }
 });
+
+// ---- race mode ----
+import { newRaceGame } from '../game/js/game.js';
+import { raceTray } from '../game/js/race/sequence.js';
+
+test('race game deals tray n from the seed regardless of play', () => {
+  let a = newRaceGame(5);
+  a = { ...a, tray: [dot(), dot(), dot()] };
+  a = applyMove(a, 0, 7, 0).state;
+  a = applyMove(a, 1, 7, 2).state;
+  const r = applyMove(a, 2, 7, 4);
+  assert.equal(r.state.race.n, 1);
+  assert.deepEqual(r.state.tray, raceTray(5, 1));
+});
+
+test('race season comes from tray index, not score', () => {
+  const s = { ...newRaceGame(5), race: { seed: 5, n: 2 }, tray: [dot(), null, null], score: 5000 };
+  const r = applyMove(s, 0, 7, 0);
+  assert.equal(r.state.season, 1);
+  assert.equal(r.state.year, 0);
+  assert.ok(r.events.some(e => e.type === 'season' && e.season === 1));
+});
+
+test('race state survives serialize and rejects bad race field', () => {
+  const s = newRaceGame(9);
+  assert.deepEqual(deserialize(JSON.parse(JSON.stringify(serialize(s)))), s);
+  assert.equal(deserialize({ ...serialize(s), race: { seed: 'x' } }), null);
+});
