@@ -63,7 +63,7 @@ html, body {
 }
 
 /* ---- results overlay ---- */
-#results, #menu {
+#results, #menu, #race {
   position: fixed;
   inset: 0;
   z-index: 5;
@@ -74,7 +74,7 @@ html, body {
   background: rgba(20, 12, 6, 0.55);
   animation: res-fade 0.25s ease-out;
 }
-#results[hidden], #menu[hidden] { display: none; }
+#results[hidden], #menu[hidden], #race[hidden], #race-bar[hidden] { display: none; }
 @keyframes res-fade { from { opacity: 0; } to { opacity: 1; } }
 .res-card {
   width: min(100%, 380px);
@@ -169,3 +169,38 @@ button.rec-row:hover, button.rec-row:focus-visible { background: var(--line); }
 .menu-score td { padding: 9px 4px; border-bottom: 1px solid var(--line); vertical-align: top; }
 .menu-score-v { text-align: right; font-weight: 800; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .rec-me { text-align: center; font-weight: 800; padding: 4px 0 2px; }
+
+/* ---- race ---- */
+#race { z-index: 7; }
+.race-card .res-list { min-height: 0; }
+.race-ready { font-size: 13px; color: var(--muted); font-weight: 700; white-space: nowrap; }
+.race-ready.on { color: #2e7d32; }
+.race-toggle {
+  width: 100%; padding: 12px 0; border-radius: 12px; border: 2px solid var(--accent);
+  background: transparent; color: var(--accent); font: inherit; font-size: 18px; font-weight: 900; cursor: pointer;
+}
+.race-toggle.on { background: #2e7d32; border-color: #2e7d32; color: #fffaf0; }
+.race-actions { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.res-replay:disabled { opacity: 0.45; cursor: default; }
+.race-count {
+  font-size: 120px; font-weight: 900; color: #fffaf0;
+  text-shadow: 0 6px 0 rgba(0,0,0,.35), 0 0 30px rgba(0,0,0,.4);
+  pointer-events: none;
+}
+#race:has(.race-count) { background: rgba(20, 12, 6, 0.35); pointer-events: none; }
+#race-bar {
+  position: fixed; left: 8px; right: 8px; top: 70px; z-index: 3;
+  display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; align-items: center;
+  pointer-events: none; font-size: 13px;
+}
+.race-clock {
+  font-weight: 900; font-variant-numeric: tabular-nums; padding: 4px 10px; border-radius: 999px;
+  background: var(--accent); color: #fffaf0;
+}
+.race-chip {
+  padding: 3px 9px; border-radius: 999px; background: var(--panel); border: 1px solid var(--line);
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.race-chip.me { border-color: var(--accent); font-weight: 800; }
+.race-chip b { color: var(--muted); }
+.race-wait { width: 100%; text-align: center; color: var(--muted); font-weight: 700; }

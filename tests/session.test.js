@@ -163,3 +163,22 @@ test('newcomer receives player info re-sent on roster change', async () => {
   assert.equal(n.view().lobby.info.h?.ready, true);
   assert.equal(h.view().canStart, false);
 });
+
+test('own name and avatar show in the lobby before toggling ready', async () => {
+  const hub = makeHub();
+  const h = createRaceSession({ net: hub.join('h'), me: { name: 'H', avatar: 'a.png' }, now: () => 0 });
+  for (const m of hub.members.values()) m.ls.roster.forEach(cb => cb({ playerIds: ['h'] }));
+  assert.deepEqual(h.view().lobby.info.h, { name: 'H', avatar: 'a.png', ready: false });
+});
+
+test('a guest who re-readies before the host presses rematch stays ready', async () => {
+  const { h, g, setT, getT } = await twoPlayers();
+  h.start(); await flush();
+  setT(getT() + COUNTDOWN_MS); h.tick(); g.tick();
+  h.finish(5); g.finish(6); await flush();
+  h.tick(); await flush();
+  g.rematch(); g.setReady(true); await flush();
+  h.rematch(); h.setReady(true); await flush();
+  assert.equal(h.view().lobby.info.g.ready, true);
+  assert.equal(h.view().canStart, true);
+});

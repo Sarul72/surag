@@ -33,8 +33,11 @@ export function createRaceSession({ net, me, now = Date.now, onChange = () => {}
   const changed = () => onChange();
   const isHost = () => lobby.hostId === myId;
 
+  // Broadcast our name/avatar/ready and mirror it locally (realtime never echoes to the sender).
   function sendInfo() {
-    net.realtime('player_info', { name: me?.name ?? null, avatar: me?.avatar ?? null, ready: myReady });
+    const info = { name: me?.name ?? null, avatar: me?.avatar ?? null, ready: myReady };
+    lobby = lobbyReduce(lobby, { type: 'info', playerId: myId, ...info });
+    net.realtime('player_info', info);
   }
 
   function finishResults(standings, hostGone) {
@@ -97,6 +100,10 @@ export function createRaceSession({ net, me, now = Date.now, onChange = () => {}
       reported = false;
       timeUpFired = false;
       results = null;
+      // Ready marks belong to one race: clear them when it starts, so anyone who readies for the
+      // next race during the results screen is not wiped by a later rematch() elsewhere.
+      myReady = false;
+      lobby = lobbyReduce(lobby, { type: 'resetReady' });
       phase = roster.includes(myId) ? 'countdown' : 'spectating';
       changed();
     } else if (type === 'finished') {
@@ -164,7 +171,6 @@ export function createRaceSession({ net, me, now = Date.now, onChange = () => {}
       phase = 'lobby';
       results = null;
       myReady = false;
-      lobby = lobbyReduce(lobby, { type: 'resetReady' });
       sendInfo();
       changed();
     },

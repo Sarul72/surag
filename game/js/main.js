@@ -1,5 +1,5 @@
 // Wires game state, layout, input, rendering, effects, sound and the Usions platform together.
-import { newGame, applyMove, serialize, deserialize } from './game.js';
+import { newGame, newRaceGame, applyMove, serialize, deserialize } from './game.js';
 import { canPlace, place, findFullLines } from './board.js';
 import { seasonAt } from './seasons.js';
 import { computeLayout } from './layout.js';
@@ -13,6 +13,8 @@ import { createPlatform } from './platform.js';
 import { showResults } from './results.js';
 import { resolveTheme, THEME_KEY, THEME_PREFS } from './theme.js';
 import { openMenu } from './menu.js';
+import { createRaceSession, RACE_MS } from './race/session.js';
+import { createRaceUI } from './race/ui.js';
 
 const SAVE_KEY = 'surag.save.v1';
 const TUTORIAL_KEY = 'surag.tutorial';
@@ -30,6 +32,10 @@ const resultsRoot = document.getElementById('results');
 const menuRoot = document.getElementById('menu');
 const menuBtn = document.getElementById('menu-btn');
 let menuView = null;
+const raceRoot = document.getElementById('race');
+const raceBar = document.getElementById('race-bar');
+// Room mode: the solo run is parked in `soloState` while `state` holds the race board.
+let room = null;
 const platform = createPlatform(isDev && params.has('fakeUsion') ? { usion: devFakeUsion() } : {});
 let resultsView = null;
 
@@ -206,7 +212,7 @@ function onGameOver() {
 }
 
 function showMenu() {
-  if (menuView || resultsView) return;
+  if (menuView || resultsView || room) return;
   input.cancel();
   menuView = openMenu(menuRoot, {
     platform,
@@ -223,9 +229,90 @@ function showMenu() {
   });
 }
 
-// Filled in by the race mode; until then the menu entry only logs.
+// ---- race room ----
+
 function startRace() {
-  console.info('race: not available yet');
+  if (isDev && params.has('fakeRoom')) { enterRoom('fake'); return; }
+  platform.invite(); // the host creates the room and calls onRoom -> enterRoom
+}
+
+async function enterRoom(roomId) {
+  if (room) return;
+  input.cancel();
+  drag = null;
+  menuView?.close();
+  resultsView?.close();
+  resultsView = null;
+  const soloState = state;
+  if (!soloState.over) saveGame(serialize(soloState));
+  room = { soloState, pending: true };
+  const raceMs = isDev && params.has('raceMs') ? Number(params.get('raceMs')) || RACE_MS : RACE_MS;
+  let net;
+  let fake = null;
+  if (roomId === 'fake') {
+    const { createFakeRoom } = await import('./race/fakeroom.js');
+    fake = createFakeRoom({ size: Number(params.get('fakeRoom')) || 3, raceMs });
+    net = fake.net;
+  } else {
+    try { net = await platform.joinRoom(roomId); } catch { net = null; }
+  }
+  if (!net) { room = null; return; }
+  const me = roomId === 'fake' ? { name: 'Би', avatar: null } : platform.me();
+  const ui = createRaceUI(raceRoot, raceBar, {
+    onReady: v => session.setReady(v),
+    onStart: () => session.start(),
+    onInvite: () => (fake ? net.invite() : platform.invite()),
+    onLeave: () => leaveRoom(),
+    onRematch: () => session.rematch(),
+  });
+  const session = createRaceSession({ net, me, raceMs, onChange: () => onRoomChange() });
+  session.onTimeUp(() => finishRace());
+  room = { soloState, session, ui, net, myId: net.myId, round: 0, finished: false, timer: setInterval(() => session.tick(), 250) };
+  hud.classList.add('racing');
+  fake?.begin();
+  onRoomChange();
+}
+
+function onRoomChange() {
+  if (!room || !room.session) return;
+  const v = room.session.view();
+  if (v.round !== room.round && (v.phase === 'countdown' || v.phase === 'racing')) {
+    // A new race: everyone starts from the same seeded board; resume ours if the WebView reloaded.
+    room.round = v.round;
+    room.finished = false;
+    const saved = platform.loadRoomState();
+    const resumed = saved && saved.round === v.round && saved.seed === v.seed ? deserialize(saved.game) : null;
+    state = resumed || newRaceGame(v.seed);
+    if (saved && saved.round === v.round && saved.finished) room.finished = true;
+    updateHud();
+  }
+  room.ui.render(v, { myId: room.myId });
+}
+
+function finishRace() {
+  if (!room || room.finished) return;
+  room.finished = true;
+  room.session.finish(state.score);
+  platform.saveRoomState({ round: room.round, seed: room.session.view().seed, game: serialize(state), finished: true });
+  platform.submitScore(state.score);
+}
+
+function leaveRoom() {
+  if (!room) return;
+  clearInterval(room.timer);
+  room.ui?.destroy();
+  if (room.net && room.myId !== 'me') platform.leaveRoom();
+  state = room.soloState;
+  room = null;
+  hud.classList.remove('racing');
+  updateHud();
+}
+
+function onRaceMove() {
+  const v = room.session.view();
+  room.session.progress(state.score, !state.over);
+  platform.saveRoomState({ round: v.round, seed: v.seed, game: serialize(state), finished: false });
+  if (state.over) finishRace();
 }
 
 menuBtn.addEventListener('click', showMenu);
@@ -250,6 +337,7 @@ const input = attachInput(canvas, {
   onDrag: d => { drag = d; },
   onDrop: (i, row, col) => {
     if (menuView) return;
+    if (room && room.session?.view().phase !== 'racing') return;
     const piece = state.tray[i];
     const r = applyMove(state, i, row, col);
     if (!r) return;
@@ -258,13 +346,18 @@ const input = attachInput(canvas, {
     if (showTutorial) { showTutorial = false; platform.save(TUTORIAL_KEY, 1); }
     handleEvents(r.events, placedBoard, { row, col });
     updateHud();
-    if (state.over) onGameOver();
+    if (room) onRaceMove();
+    else if (state.over) onGameOver();
     else saveGame(serialize(state));
   },
 });
 
 function frame(now) {
   effects.update(now);
+  if (room?.session) {
+    room.session.tick();
+    room.ui.render(room.session.view(), { myId: room.myId });
+  }
   const { ghost, preview } = ghostFor(drag);
   renderer.draw({ state, drag, ghost, preview });
   requestAnimationFrame(frame);
@@ -277,6 +370,7 @@ async function loadThemePref() {
 
 async function restore() {
   await loadThemePref();
+  if (room) return;
   const saved = deserialize(await platform.load(SAVE_KEY));
   if (saved && !saved.over && state.moves === 0 && !drag) {
     state = saved;
@@ -288,8 +382,10 @@ async function restore() {
 }
 
 if (isDev) {
-  window.__surag = { getState: () => state, getLayout: () => layout, platform };
+  window.__surag = { getState: () => state, getLayout: () => layout, platform, getRoom: () => room, fakeAssign: () => enterRoom('fake') };
 }
+
+platform.onRoom(({ roomId }) => { if (roomId) enterRoom(roomId); });
 
 window.addEventListener('resize', resize);
 window.addEventListener('orientationchange', resize);
@@ -303,7 +399,11 @@ requestAnimationFrame(frame);
 
 platform.ready.then(async info => {
   applyInfo(info);
-  if (info.inUsions) await restore();
+  if (info.inUsions) {
+    // Opened from a chat invite: go straight to the waiting hall.
+    if (!platform.launchedSolo() && platform.roomId()) enterRoom(platform.roomId());
+    else await restore();
+  }
 });
 platform.onUpgrade(async info => {
   applyInfo(info);
