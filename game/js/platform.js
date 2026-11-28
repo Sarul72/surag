@@ -188,6 +188,11 @@ export function createPlatform(opts = {}) {
     openProfile(id) {
       try { usion?.user?.openProfile?.(id); } catch { /* host refused */ }
     },
+    // One-shot: the host back button calls cb once; claim again for each screen.
+    claimBack(cb) {
+      if (!connected) return;
+      try { usion.claimBackButton?.(cb); } catch { /* older host */ }
+    },
     async serverRank() {
       if (!connected || !usion.leaderboard?.me) return null;
       try {

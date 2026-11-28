@@ -178,3 +178,13 @@ test('serverRank reads leaderboard.me when connected, null standalone', async ()
   await s.ready;
   assert.equal(await s.serverRank(), null);
 });
+
+test('claimBack forwards to the host only when connected', async () => {
+  const u = fakeUsion(); let claimed = 0; u.claimBackButton = cb => { claimed++; cb(); };
+  const p = createPlatform({ usion: u, local: memLocal(), timeoutMs: 50 }); await p.ready;
+  let backs = 0; p.claimBack(() => backs++);
+  assert.equal(claimed, 1); assert.equal(backs, 1);
+  const s = createPlatform({ usion: undefined, local: memLocal(), timeoutMs: 10 }); await s.ready;
+  s.claimBack(() => backs++);
+  assert.equal(backs, 1);
+});

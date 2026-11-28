@@ -15,12 +15,14 @@
 </head>
 <body>
   <div id="hud" aria-live="polite">
+    <button id="menu-btn" type="button" aria-label="Цэс">☰</button>
     <div class="stat"><span class="label" id="score-label">Оноо</span><span class="value" id="score">0</span></div>
     <div class="season" id="season"></div>
     <div class="stat right"><span class="label" id="best-label">Шилдэг</span><span class="value" id="best">0</span></div>
   </div>
   <canvas id="game" draggable="false" aria-label="Сүрэг"></canvas>
   <div id="results" hidden></div>
+  <div id="menu" class="overlay" hidden></div>
   <script type="module" src="js/main.js"></script>
 </body>
 </html>

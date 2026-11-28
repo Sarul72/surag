@@ -12,6 +12,7 @@ import { setLang, t } from './i18n.js';
 import { createPlatform } from './platform.js';
 import { showResults } from './results.js';
 import { resolveTheme, THEME_KEY, THEME_PREFS } from './theme.js';
+import { openMenu } from './menu.js';
 
 const SAVE_KEY = 'surag.save.v1';
 const TUTORIAL_KEY = 'surag.tutorial';
@@ -26,6 +27,9 @@ const isDev = location.hostname === 'localhost';
 const params = new URLSearchParams(location.search);
 
 const resultsRoot = document.getElementById('results');
+const menuRoot = document.getElementById('menu');
+const menuBtn = document.getElementById('menu-btn');
+let menuView = null;
 const platform = createPlatform(isDev && params.has('fakeUsion') ? { usion: devFakeUsion() } : {});
 let resultsView = null;
 
@@ -112,6 +116,7 @@ function applyLanguage(lang) {
   document.documentElement.lang = t('score') === 'Score' ? 'en' : 'mn';
   document.getElementById('score-label').textContent = t('score');
   document.getElementById('best-label').textContent = t('best');
+  menuBtn.setAttribute('aria-label', t('menu'));
   updateHud();
 }
 
@@ -200,6 +205,31 @@ function onGameOver() {
   }, 700);
 }
 
+function showMenu() {
+  if (menuView || resultsView) return;
+  input.cancel();
+  menuView = openMenu(menuRoot, {
+    platform,
+    inUsions: platform.inUsions(),
+    themePref,
+    localBest: () => Math.max(best, platform.localBest()),
+    onThemeChange: pref => {
+      themePref = pref;
+      platform.save(THEME_KEY, pref);
+      applyTheme();
+    },
+    onRace: () => startRace(),
+    onClose: () => { menuView = null; menuBtn.focus({ preventScroll: true }); },
+  });
+}
+
+// Filled in by the race mode; until then the menu entry only logs.
+function startRace() {
+  console.info('race: not available yet');
+}
+
+menuBtn.addEventListener('click', showMenu);
+
 function startNewGame() {
   resultsView?.close();
   resultsView = null;
@@ -219,6 +249,7 @@ const input = attachInput(canvas, {
   onDragStart: () => audio.unlock(),
   onDrag: d => { drag = d; },
   onDrop: (i, row, col) => {
+    if (menuView) return;
     const piece = state.tray[i];
     const r = applyMove(state, i, row, col);
     if (!r) return;
